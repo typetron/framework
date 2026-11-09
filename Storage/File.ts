@@ -38,6 +38,16 @@ export class File {
         return extension ? extension.slice(1) : undefined
     }
 
+    /** Name without its extension, so `1.CreateUsersTable.ts` and its compiled `.js` share an identity. */
+    get stem(): string {
+        return this.extension ? this.name.slice(0, -this.extension.length - 1) : this.name
+    }
+
+    /** Loadable application code: TypeScript sources, or JavaScript when the app runs precompiled. */
+    get isModule(): boolean {
+        return ['ts', 'js'].includes(this.extension ?? '') && !this.name.endsWith('.d.ts')
+    }
+
     guessExtension(): string | undefined {
         return this.extension
     }

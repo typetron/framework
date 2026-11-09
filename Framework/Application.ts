@@ -74,7 +74,7 @@ export class Application extends Container {
 
         storage
             .files(configsPath)
-            .whereIn('extension', ['ts'])
+            .filter(file => file.isModule)
             .forEach((file) => {
                 const configItem = require(file.path).default
                 if (configItem && configItem instanceof BaseConfig) {

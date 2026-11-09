@@ -11,7 +11,7 @@ export class SeederManager {
     async seed() {
         const files = this.storage
             .files(this.directory, true)
-            .where('extension', 'ts')
+            .filter(file => file.isModule)
             .whenEmpty(() => console.log('Nothing to seed!'))
 
         await files.forEachAsync(async file => {

@@ -84,6 +84,27 @@ class RunnerTest {
         expect(tables.pluck('name')).to.not.include.members(this.tableNames)
     }
 
+    @test
+    async shouldNotRerunMigrationsWhenTheAppRunsPrecompiled() {
+        await this.runner.migrate()
+
+        const mockStorage = mock(Filesystem)
+        when(mockStorage.files(anything(), anything())).thenReturn(
+            this.migrationFiles.map(name => new File(path.join(this.migrationsPath, name.replace(/\.ts$/, '.js'))))
+        )
+        this.runner.storage = instance(mockStorage)
+        await this.runner.migrate()
+
+        expect(await MigrationHistory.get()).to.have.length(2)
+    }
+
+    @test
+    async shouldOnlyLoadModules() {
+        const names = ['a.ts', 'b.js', 'b.js.map', 'c.d.ts', 'README.md']
+
+        expect(names.map(name => new File(name)).filter(file => file.isModule).pluck('name')).to.deep.equal(['a.ts', 'b.js'])
+    }
+
     private async migrateInBatches() {
         const mockStorage = mock(Filesystem)
         when(mockStorage.files(anything(), anything()))

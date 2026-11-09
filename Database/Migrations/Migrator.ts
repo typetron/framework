@@ -18,7 +18,7 @@ export class Migrator {
     ) {}
 
     async files(): Promise<File[]> {
-        return this.storage.files(this.directory, true).where('extension', 'ts')
+        return this.storage.files(this.directory, true).filter(file => file.isModule)
     }
 
     public async migrate(options?: MigrateOptions): Promise<boolean> {
@@ -29,8 +29,9 @@ export class Migrator {
         }
 
         const files = await this.files()
-        const migrates = await MigrationHistory.whereIn('name', files.pluck('name')).get()
-        const filesToMigrate = files.filter(file => !migrates.findWhere('name', file.name))
+        // Compared without extensions so a precompiled app doesn't rerun migrations recorded from its .ts sources.
+        const migrated = new Set((await MigrationHistory.get()).map(migration => new File(migration.name).stem))
+        const filesToMigrate = files.filter(file => !migrated.has(file.stem))
 
         if (!filesToMigrate.length) {
             console.log('Nothing to migrate')

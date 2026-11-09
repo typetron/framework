@@ -28,7 +28,7 @@ export class Router {
     public loadControllers(directory: string) {
         this.app.get(Filesystem)
             .files(directory, true)
-            .whereIn('extension', ['ts'])
+            .filter(file => file.isModule)
             .forEach(file => require(file.path))
     }
 

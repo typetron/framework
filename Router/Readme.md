@@ -142,7 +142,8 @@ no `$id`.
 
 ## Loading Controllers and Starting Servers
 
-`Router.loadControllers(directory)` imports TypeScript controller files recursively. Importing decorated classes registers their routes and
+`Router.loadControllers(directory)` imports controller modules (`.ts`, or `.js` when precompiled) recursively. Importing decorated classes
+registers their routes and
 actions.
 
 The Framework starts the Node or uWebSockets HTTP server selected by `AppConfig.server`. Configuring `websocketsPort` starts the separate

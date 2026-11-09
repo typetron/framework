@@ -3,6 +3,8 @@ import { DatabaseConfig } from '../Config'
 import { Inject } from '../../Container'
 import { Connection, Entity, Query } from '@Typetron/Database'
 import { Filesystem } from '../../Storage'
+import { RootDir } from '../RootDir'
+import path from 'node:path'
 
 export class DatabaseProvider extends Provider {
 
@@ -11,6 +13,9 @@ export class DatabaseProvider extends Provider {
 
     @Inject()
     storage: Filesystem
+
+    @Inject()
+    rootDir: RootDir
 
     async register() {
         const driver = this.databaseConfig.drivers[this.databaseConfig.driver]
@@ -24,7 +29,9 @@ export class DatabaseProvider extends Provider {
     }
 
     private async synchronize(connection: Connection) {
-        const entityFiles = await this.storage.files(this.databaseConfig.entities, true)
+        // Relative to the app, so a precompiled build loads its own compiled entities.
+        const entitiesPath = path.resolve(this.rootDir.toString(), this.databaseConfig.entities)
+        const entityFiles = this.storage.files(entitiesPath, true).filter(file => file.isModule)
         const entitiesImports: (typeof Entity)[] = await Promise.all(
             entityFiles.map(file => import(file.path))
         )
