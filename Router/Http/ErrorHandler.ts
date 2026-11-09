@@ -5,6 +5,7 @@ import { Http } from './index'
 import { Request } from './Request'
 import { Inject } from '../../Container'
 import { AppConfig } from '../../Framework/Config'
+import { EntityNotFoundError } from '../../Database/EntityNotFoundError'
 
 export class ErrorHandler implements ErrorHandlerInterface {
 
@@ -19,7 +20,14 @@ export class ErrorHandler implements ErrorHandlerInterface {
         if (error instanceof HttpError) {
             return new Response(error.content, error.status)
         }
-        return new Response(error.message, Http.Status.BAD_REQUEST)
+        return new Response(error.message, this.status(error))
+    }
+
+    private status(error: Error) {
+        if (error instanceof EntityNotFoundError) {
+            return Http.Status.NOT_FOUND
+        }
+        return Http.Status.BAD_REQUEST
     }
 
     private handleDevelopmentError(error: Error, request?: Request) {
@@ -33,6 +41,7 @@ export class ErrorHandler implements ErrorHandlerInterface {
                 stack.unshift(`Route: ${request.method} ${request.uri}`)
             }
         } else {
+            code = this.status(error)
             message = error.message
         }
 
