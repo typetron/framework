@@ -75,7 +75,7 @@ export class WebsocketsProvider extends Provider {
                     const errorMessage = {
                         message: {
                             message: error.message,
-                            stack: error.stack?.split('\n') ?? ['<could not generate stack>']
+                            stack: this.appConfig.debug ? error.stack?.split('\n') ?? ['<could not generate stack>'] : undefined
                         },
                         status: WebsocketMessageStatus.Error
                     }
@@ -115,20 +115,19 @@ export class WebsocketsProvider extends Provider {
 
                 } catch (err) {
                     const error = err as HttpError
+                    const response = await this.errorHandler.handle(error) as Response<unknown>
+                    const text = this.errorText(response.body, error)
                     const errorMessage: ActionErrorResponse = {
                         action: data.action,
                         status: WebsocketMessageStatus.Error,
                         message: {
-                            message: String(error.content ?? error.message),
-                            stack: error.stack?.split('\n') ?? ['could not generate stack']
+                            message: text,
+                            stack: this.appConfig.debug ? error.stack?.split('\n') ?? ['could not generate stack'] : undefined
                         },
                         '$id': data['$id'],
                     }
-                    if (errorMessage.message) {
-                        const response = await this.errorHandler.handle(error) as Response<Error>
-                        errorMessage.message.message = response.body.message
-                    }
-                    console.error(errorMessage)
+                    // The full error stays in the server logs; clients get the stack only in debug mode
+                    console.error({action: data.action, message: text, stack: error.stack?.split('\n')})
                     if (closedSockets.has(socket)) {
                         return
                     }
@@ -167,5 +166,17 @@ export class WebsocketsProvider extends Provider {
             request.parameters[String.random(15)] = parameter
         })
         return this.handler.handle(container, request)
+    }
+
+    /** The error handler's body is a string in production and {message, stack} in debug mode */
+    private errorText(body: unknown, error: HttpError): string {
+        if (typeof body === 'string') {
+            return body
+        }
+        if (body && typeof body === 'object' && 'message' in body) {
+            const message = (body as {message: unknown}).message
+            return typeof message === 'string' ? message : JSON.stringify(message)
+        }
+        return String(error.content ?? error.message)
     }
 }
