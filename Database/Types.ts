@@ -1,7 +1,7 @@
 import { Query } from './Query'
 import { StringExpression } from './StringExpression'
 import { EntityQuery } from './EntityQuery'
-import { wrap } from './Helpers'
+import { checkOperator, wrap } from './Helpers'
 
 export enum Operators {
     '=' = '=',
@@ -56,6 +56,10 @@ export interface SelectComponents extends BaseComponents {
     };
     joins: JoinClause[];
     wheres: SqlClause[];
+    /** The first `scopedWheres` conditions always apply: later ORs can't escape them (relation queries) */
+    scopedWheres?: number;
+    /** Lets DELETE and UPDATE run without conditions */
+    allRows?: boolean;
     groups: string[];
     orders: [string, Direction][];
     having: Where[];
@@ -116,11 +120,24 @@ export class WhereExpression extends SqlExpression {
 
 export class Where extends WhereExpression {
     constructor(column: string, operator: Operator, value: SqlValue, boolean: BooleanOperator) {
-        super(column, new SqlExpression(`${operator} ?`, [value]), boolean)
+        super(column, new SqlExpression(`${checkOperator(operator)} ?`, [value]), boolean)
     }
 }
 
-export class WhereNested {
+/** Joins clauses into one condition; the first clause's own AND/OR is dropped */
+export function joinClauses(clauses: SqlClause[]): {sql: string, values: SqlValue[]} {
+    return {
+        sql: clauses.map(clause => clause.toSql()).filter(Boolean).join(' ').replace(/^(and |or |xor )/i, ''),
+        values: clauses.flatMap(clause => clause.getValues()),
+    }
+}
+
+/** `where(query => ...)`: the inner conditions in parentheses, so their ORs stay inside */
+export class WhereNested extends SqlExpression {
+    constructor(clauses: SqlClause[], boolean: BooleanOperator) {
+        const {sql, values} = joinClauses(clauses)
+        super(sql ? `${boolean} (${sql})` : '', values)
+    }
 }
 
 export class WhereBetween extends WhereExpression {
@@ -141,7 +158,8 @@ export class WhereIn extends WhereExpression {
         if (values.length) {
             super(column, new SqlExpression(`${not ? 'NOT ' : ''}IN (${value})`, values), boolean)
         } else {
-            super('', new SqlExpression('1 = 0', values), boolean)
+            // Nothing is in an empty list, and everything is outside it
+            super('', new SqlExpression(not ? '1 = 1' : '1 = 0', values), boolean)
         }
     }
 }
@@ -154,7 +172,7 @@ export class WhereNull extends WhereExpression {
 
 export class WhereSubSelect extends WhereExpression {
     constructor(column: string, operator: Operator, public query: Query, boolean: BooleanOperator) {
-        super(column, new SqlExpression(`${operator} (${query.toSQL()})`, query.getBindings()), boolean)
+        super(column, new SqlExpression(`${checkOperator(operator)} (${query.toSQL()})`, query.getBindings()), boolean)
     }
 }
 

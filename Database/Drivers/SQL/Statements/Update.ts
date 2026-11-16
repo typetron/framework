@@ -3,14 +3,6 @@ import { BaseStatement } from './BaseStatement'
 
 export class Update extends BaseStatement {
 
-    get wheres() {
-        if (!this.components.wheres.length) {
-            return ''
-        }
-
-        return 'WHERE ' + super.wheres
-    }
-
     get columns() {
         const columns = []
         const values = this.components.update || {}
@@ -24,11 +16,14 @@ export class Update extends BaseStatement {
     }
 
     toSQL() {
+        // SET values are bound before the conditions
+        const columns = this.columns
+        const where = this.conditionsFor('UPDATE')
         return `
             UPDATE
                 ${this.table}
-            SET ${this.columns}
-                    ${this.wheres} ${this.orders} ${this.limit}
+            SET ${columns}
+                    ${where} ${this.orders} ${this.limit}
         `
     }
 }

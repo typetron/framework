@@ -11,6 +11,7 @@ import {
     WhereFunction,
     WhereIn,
     WhereLike,
+    WhereNested,
     WhereNull,
     WhereSubSelect,
     WhereValue
@@ -20,6 +21,7 @@ import { StringExpression } from './StringExpression'
 import { Statement } from './Drivers/Statement'
 import { Constructor } from '@Typetron/Support'
 import { Expression } from './Expression'
+import { checkDirection, isOperator } from './Helpers'
 
 export class Query<T = {}> extends Expression {
     static connection: Connection
@@ -99,20 +101,29 @@ export class Query<T = {}> extends Expression {
     }
 
     where<K extends keyof T>(
-        column: K | string,
-        operator: Operator | Query | WhereValue | WhereFunction | T[K],
+        column: K | string | WhereFunction,
+        operator?: Operator | Query | WhereValue | WhereFunction | T[K],
         value?: Query | WhereValue | WhereFunction | T[K],
         boolean: BooleanOperator = 'AND'
     ): this {
-        // if (column instanceof Function) {
-        //     const query = new WhereNested();
-        //     this.components.wheres = query;
-        //     column(query);
-        //     return this;
-        // }
+        // where(query => query.where(...).orWhere(...)): one parenthesized condition
+        if (typeof column === 'function') {
+            const nested = new Query()
+            column(nested)
+            this.components.wheres.push(new WhereNested(nested.components.wheres, boolean))
+            return this
+        }
+
+        // A missing value must never turn into a different condition, or into no condition at all
         if (value === undefined) {
+            if (isOperator(operator)) {
+                throw new Error(`where('${String(column)}', '${String(operator)}') got an undefined value. Use whereNull() for NULL`)
+            }
             value = operator
             operator = '=' as Operator
+        }
+        if (value === undefined) {
+            throw new Error(`where('${String(column)}') got an undefined value. Use whereNull() for NULL`)
         }
 
         if (value instanceof Query) {
@@ -135,8 +146,19 @@ export class Query<T = {}> extends Expression {
         //     column, operator, value, boolean
         // });
 
-        if (typeof value === 'object') {
-            return this
+        // Never drop a condition silently: a missing filter turns the query into "every row".
+        if (value === null) {
+            if (operator === '=' || operator === 'IS') {
+                return this.whereNull(column, boolean)
+            }
+            if (operator === '!=') {
+                return this.whereNotNull(column, boolean)
+            }
+            throw new Error(`where('${String(column)}', '${String(operator)}', null) is not supported. Use whereNull() or whereNotNull()`)
+        }
+
+        if (typeof value === 'object' && !(value instanceof Date)) {
+            throw new Error(`where('${String(column)}') got an unsupported ${Array.isArray(value) ? 'array (use whereIn())' : 'object'} value`)
         }
 
         this.components.wheres.push(new Where(column as string, operator as Operator, value as WhereValue, boolean))
@@ -144,12 +166,24 @@ export class Query<T = {}> extends Expression {
         return this
     }
 
-    orWhere<K extends keyof T>(column: K | string, operator: Operator | WhereValue | T[K], value?: WhereValue | T[K]): this {
+    orWhere<K extends keyof T>(column: K | string | WhereFunction, operator?: Operator | WhereValue | T[K], value?: WhereValue | T[K]): this {
         return this.where(column, operator, value, 'OR')
     }
 
-    andWhere<K extends keyof T>(column: K | string, operator: Operator | WhereValue | T[K], value?: WhereValue | T[K]): this {
+    andWhere<K extends keyof T>(column: K | string | WhereFunction, operator?: Operator | WhereValue | T[K], value?: WhereValue | T[K]): this {
         return this.where(column, operator, value)
+    }
+
+    /** Opts in to a DELETE or UPDATE without conditions, which otherwise throws */
+    allRows(): this {
+        this.components.allRows = true
+        return this
+    }
+
+    /** The conditions so far always apply: a later orWhere() can't widen the query past them (relation queries) */
+    scopeWheres(): this {
+        this.components.scopedWheres = this.components.wheres.length
+        return this
     }
 
     whereIn<K extends keyof T>(
@@ -279,11 +313,12 @@ export class Query<T = {}> extends Expression {
         return this.join(table, first, operator, second, JoinType.RIGHT)
     }
 
-    orderBy<K extends keyof T>(column: K | [string | K, Direction][], direction: Direction = 'DESC') {
-        if (typeof column === 'string') {
-            column = [[column, direction]]
-        }
-        this.components.orders = column as [string, Direction][]
+    /** Adds to the existing order, so orderBy(a).orderBy(b) sorts by a, then b */
+    orderBy<K extends keyof T>(column: K | string | [string | K, Direction][], direction: Direction = 'ASC') {
+        const orders = typeof column === 'string' ? [[column, direction]] : column
+        this.components.orders = this.components.orders.concat(
+            (orders as [string, Direction][]).map(([name, order]) => [name, checkDirection(order)] as [string, Direction])
+        )
 
         return this
     }
@@ -300,13 +335,12 @@ export class Query<T = {}> extends Expression {
         return this
     }
 
+    /** Counts without changing this query, so it can still be used for get() afterwards */
     async count<K extends keyof T>(...columns: (K | string | StringExpression)[]): Promise<number> {
-        this.components.aggregate = {
-            function: 'COUNT',
-            columns: columns as string[],
-        }
-        const value = await Query.connection.first(this as unknown as Query<{aggregate: number}>)
-        return value?.aggregate || 0
+        const value = await this.withAggregate('COUNT', columns as string[], () =>
+            Query.connection.first(this as unknown as Query<{aggregate: number}>)
+        )
+        return Number(value?.aggregate ?? 0)
     }
 
     selectCount<K extends keyof T>(...columns: (K | string | StringExpression)[]): this {
@@ -318,11 +352,24 @@ export class Query<T = {}> extends Expression {
     }
 
     async max<K extends keyof T>(column: (K | string | StringExpression), ...columns: (K | string | StringExpression)[]): Promise<T[]> {
-        this.components.aggregate = {
-            function: 'MAX',
-            columns: [column].concat(columns) as string[],
+        return this.withAggregate('MAX', [column].concat(columns) as string[], () => Query.connection.get(this))
+    }
+
+    /** Runs an aggregate on this query's conditions only, then restores it */
+    private async withAggregate<R>(name: string, columns: string[], run: () => Promise<R>): Promise<R> {
+        const {aggregate, columns: selected, orders, limit} = this.components
+        this.components.aggregate = {function: name, columns}
+        // Without GROUP BY, selected columns, order and limit don't belong in an aggregate (Postgres rejects them)
+        if (!this.components.groups.length) {
+            this.components.columns = []
+            this.components.orders = []
+            this.components.limit = undefined
         }
-        return Query.connection.get(this)
+        try {
+            return await run()
+        } finally {
+            Object.assign(this.components, {aggregate, columns: selected, orders, limit})
+        }
     }
 
     async insert(data: SqlValueMap | SqlValueMap[]) {

@@ -275,7 +275,7 @@ export class HasManyField<T extends Entity, R extends Entity> extends InverseRel
 
     getQuery(parent: T) {
         const inverseField = this.related.metadata.relationships[this.inverseBy]
-        return this.type().newQuery().where(inverseField.column, parent[parent.getPrimaryKey()] as unknown as R[keyof R])
+        return scopedQuery(this.type().newQuery(), inverseField.column, parent[parent.getPrimaryKey()])
     }
 }
 
@@ -360,7 +360,7 @@ export class BelongsToField<T extends Entity, R extends Entity> extends Relation
     }
 
     getQuery(parent: T) {
-        return this.entity.newQuery().where(this.column, parent[parent.getPrimaryKey()] as unknown as T[keyof T])
+        return scopedQuery(this.entity.newQuery(), this.column, parent[parent.getPrimaryKey()])
     }
 
     async save(items: Partial<EntityObject<R> | R>[], parent: T) {
@@ -508,11 +508,16 @@ export class BelongsToManyField<T extends Entity, R extends Entity> extends Inve
     }
 
     getQuery(parent: T) {
-        return this.related.newQuery().whereIn(this.related.getPrimaryKey(), query => {
-            query.select(this.getRelatedForeignKey())
+        const parentKey = parent[parent.getPrimaryKey()] as unknown as string | undefined
+        const query = this.related.newQuery()
+        if (parentKey == null) {
+            return query.whereIn(this.related.getPrimaryKey(), []).scopeWheres()
+        }
+        return query.whereIn(this.related.getPrimaryKey(), pivot => {
+            pivot.select(this.getRelatedForeignKey())
                 .table(this.getPivotTable())
-                .where(this.getParentForeignKey(), parent[parent.getPrimaryKey()] as unknown as string)
-        })
+                .where(this.getParentForeignKey(), parentKey)
+        }).scopeWheres()
     }
 }
 
@@ -753,15 +758,25 @@ export class BelongsToMany<T extends Entity, P extends Entity = Entity> extends 
         )
     }
 
+    /** Links the items that aren't linked yet; each one once */
     async add(...items: (T | ID)[]) {
-        const ids = items.map(item => item instanceof Entity ? item.getPrimaryKeyValue() : item)
         if (!this.parent.exists) {
             await this.parent.save()
         }
-        for await (const id of ids) {
-            if (!(await this.has(id))) {
-                this.items = this.items.concat(await this.relationship.add(items, this.parent))
+        const missing: (T | ID)[] = []
+        const seen = new Set<string>()
+        for await (const item of items) {
+            const id = String(item instanceof Entity ? item.getPrimaryKeyValue() : item)
+            if (seen.has(id)) {
+                continue
             }
+            seen.add(id)
+            if (!(await this.has(item))) {
+                missing.push(item)
+            }
+        }
+        if (missing.length) {
+            this.items = this.items.concat(await this.relationship.add(missing, this.parent))
         }
 
         return this.items
@@ -781,18 +796,14 @@ export class BelongsToMany<T extends Entity, P extends Entity = Entity> extends 
         this.items = this.items.filter(item => !ids.includes(item.getPrimaryKeyValue()))
     }
 
+    /** Unlinks the given items that are linked and links the rest */
     async toggle(...items: (T | ID)[]) {
         const ids = items.map(item => item instanceof Entity ? item.getPrimaryKeyValue() : item)
 
         const attachedEntities = await this.relationship.getQuery(this.parent).get()
-        const entitiesToDetach = ids.filter(item =>
-            attachedEntities.some(entity => entity.getPrimaryKeyValue() === item)
-        )
-        const entitiesToAttach = ids.filter(item =>
-            attachedEntities.some(entity => entity.getPrimaryKeyValue() as unknown as number !== item)
-        )
-        await this.add(...entitiesToAttach)
-        await this.remove(...entitiesToDetach)
+        const attached = new Set(attachedEntities.map(entity => String(entity.getPrimaryKeyValue())))
+        await this.add(...ids.filter(id => !attached.has(String(id))))
+        await this.remove(...ids.filter(id => attached.has(String(id))))
     }
 
     async clear() {
@@ -827,4 +838,15 @@ export class BelongsToMany<T extends Entity, P extends Entity = Entity> extends 
         await this.add(...restOfItemsToAdd)
     }
 
+}
+
+/**
+ * A relation's own condition, locked so later orWhere() calls can't widen it past the parent.
+ * An unsaved parent has no rows yet.
+ */
+function scopedQuery<Q extends Query>(query: Q, column: string, parentKey: unknown): Q {
+    if (parentKey == null) {
+        return query.whereIn(column, []).scopeWheres()
+    }
+    return query.where(column, parentKey as string).scopeWheres()
 }

@@ -25,18 +25,10 @@ export class Select extends BaseStatement {
         return columns.join(', ')
     }
 
-    get wheres() {
-        if (!this.components.wheres.length) {
-            return ''
-        }
-
-        return `WHERE ${super.wheres}`
-    }
-
     toSQL() {
         return `
             SELECT ${this.distinct}${this.columns}
-            FROM ${this.table} ${this.joins} ${this.wheres} ${this.groups}
+            FROM ${this.table} ${this.joins} ${this.whereClause} ${this.groups}
                 ${this.having}
                 ${this.orders}
                 ${this.limit}
