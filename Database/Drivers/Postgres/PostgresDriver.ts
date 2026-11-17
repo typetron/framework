@@ -86,15 +86,10 @@ export class PostgresDriver extends DatabaseDriver {
         return (await this.runRaw<T>(query, params))[0]
     }
 
-    /** Reads the id from the session's last used sequence, so the inserted table needs an identity column */
+    /** The inserted row's own id (RETURNING), not whatever sequence the session touched last (triggers) */
     async insertOne(query: string, params: SqlValue[] = []): Promise<number> {
-        const client = await this.pool.connect()
-        try {
-            await this.runRaw(query, params, client)
-            return (await this.runRaw<{id: number}>('SELECT lastval() AS id', [], client))[0].id
-        } finally {
-            client.release()
-        }
+        const [row] = await this.runRaw<{id: number}>(`${query.trim()} RETURNING *`, params)
+        return row?.id
     }
 
     async tableColumns(table: string) {

@@ -9,6 +9,23 @@ import { DotNotationProperties, EntityConstructor, EntityKeys, EntityObject } fr
 import { Query } from './Query'
 import { List } from './List'
 
+/** Compares a value about to be saved with the value read from the database (dates may come back as numbers) */
+function sameValue(next: unknown, previous: unknown): boolean {
+    const normalize = (value: unknown) => value instanceof Date ? value.getTime() : value ?? null
+    const a = normalize(next)
+    const b = normalize(previous)
+    return a === b || (a !== null && b !== null && typeof a !== 'object' && typeof b !== 'object' && String(a) === String(b))
+}
+
+/** The database column of an entity property; a typo fails loudly instead of building a broken query */
+function columnName(entity: EntityConstructor<Entity>, property: string): string {
+    const field = {...entity.metadata.columns, ...entity.metadata.relationships}[property]
+    if (!field) {
+        throw new Error(`'${property}' is not a column or relation of entity '${entity.name}'`)
+    }
+    return field.column
+}
+
 export abstract class Entity {
 
     exists = false
@@ -46,10 +63,7 @@ export abstract class Entity {
         value?: Query | WhereValue | T[K],
         boolean?: BooleanOperator
     ): EntityQuery<T> {
-        const columnMetadata = {
-            ...this.metadata.columns,
-            ...this.metadata.relationships
-        }[column as string]
+        const columnMetadata = {column: columnName(this, column as string)}
         return this.newQuery().where(columnMetadata.column, operator, value, boolean)
     }
 
@@ -59,10 +73,7 @@ export abstract class Entity {
         value: Query | WhereValue[] | T[K][],
         boolean?: BooleanOperator
     ): EntityQuery<T> {
-        const columnMetadata = {
-            ...this.metadata.columns,
-            ...this.metadata.relationships
-        }[column as string]
+        const columnMetadata = {column: columnName(this, column as string)}
         return this.newQuery().whereIn(columnMetadata.column, value, boolean)
     }
 
@@ -71,10 +82,7 @@ export abstract class Entity {
         column: EntityKeys<T>,
         value: Query | WhereFunction | WhereValue[] | T[K][]
     ): EntityQuery<T> {
-        const columnMetadata = {
-            ...this.metadata.columns,
-            ...this.metadata.relationships
-        }[column as string]
+        const columnMetadata = {column: columnName(this, column as string)}
         return this.newQuery().whereNotIn(columnMetadata.column, value)
     }
 
@@ -84,10 +92,7 @@ export abstract class Entity {
         value?: WhereValue | T[K],
         boolean?: BooleanOperator
     ): EntityQuery<T> {
-        const columnMetadata = {
-            ...this.metadata.columns,
-            ...this.metadata.relationships
-        }[column as string]
+        const columnMetadata = {column: columnName(this, column as string)}
         return this.newQuery().whereLike(columnMetadata.column, value as WhereValue, boolean)
     }
 
@@ -302,7 +307,14 @@ export abstract class Entity {
 
         if (this.exists) {
             delete dataToSave[this.getPrimaryKey() as string]
-            await query.where(this.getPrimaryKey(), this[this.getPrimaryKey()]).update(dataToSave)
+            // Only changed columns are written, so two saves of different fields don't undo each other
+            const changes = Object.fromEntries(
+                Object.entries(dataToSave).filter(([column, value]) => !sameValue(value, this.original[column]))
+            )
+            if (Object.keys(changes).length) {
+                await query.where(this.getPrimaryKey(), this[this.getPrimaryKey()]).update(changes)
+            }
+            this.original = {...this.original, ...changes}
         } else {
             // A missing key is left to the database to generate; Postgres rejects an explicit NULL
             if (dataToSave[this.getPrimaryKey() as string] == null) {
@@ -311,6 +323,7 @@ export abstract class Entity {
             const id = await query.insertOne(dataToSave)
             this.exists = true
             this.fill({id})
+            this.original = {...dataToSave, [this.getPrimaryKey() as string]: id}
         }
 
         return this

@@ -56,6 +56,39 @@ class EntityTest {
     }
 
     @test
+    async saveWritesOnlyChangedColumns() {
+        await User.create(this.joe)
+        const first = await User.find(this.joe.id) as User
+        const second = await User.find(this.joe.id) as User
+
+        first.name = 'Joseph'
+        await first.save()
+        second.email = 'joseph@example.com'
+        await second.save()
+
+        const stored = await User.find(this.joe.id) as User
+        expect(stored).to.include({name: 'Joseph', email: 'joseph@example.com'})
+    }
+
+    @test
+    async unconditionalDeleteAndUpdateKeepEveryRow() {
+        await User.create(this.joe)
+        await User.create(this.doe)
+
+        const deleted = await User.newQuery().delete().catch(error => error)
+        const updated = await User.newQuery().update('name', 'Nobody').catch(error => error)
+
+        expect(deleted).to.be.instanceOf(Error)
+        expect(updated).to.be.instanceOf(Error)
+        expect((await User.get()).pluck('name')).to.have.members(['Joe', 'Doe'])
+    }
+
+    @test
+    async unknownColumnsFailWithAClearError() {
+        expect(() => User.where('nmae' as never, 'Joe')).to.throw(/'nmae' is not a column or relation of entity 'User'/)
+    }
+
+    @test
     fillEntityWhenInstantiating() {
         expect(new User().fill({name: 'Joe'})).to.deep.include({name: 'Joe'})
     }

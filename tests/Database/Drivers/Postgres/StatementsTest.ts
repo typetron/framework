@@ -29,6 +29,25 @@ class StatementsTest {
     }
 
     @test
+    async identifiersCannotEscapeTheirQuotes() {
+        expect(toPostgresSQL('SELECT * FROM `a" OR 1=1 --` WHERE `x``y` = ?'))
+            .to.equal('SELECT * FROM "a"" OR 1=1 --" WHERE "x`y" = $1')
+    }
+
+    @test
+    async insertOneReadsTheInsertedRowsId() {
+        const driver = new PostgresDriver({})
+        let sql = ''
+        Reflect.set(driver, 'runRaw', async (query: string) => {
+            sql = query
+            return [{id: 7}]
+        })
+
+        expect(await driver.insertOne('INSERT INTO `users` (`name`) VALUES (?) ', ['Joe'])).to.equal(7)
+        expect(sql).to.equal('INSERT INTO `users` (`name`) VALUES (?) RETURNING *')
+    }
+
+    @test
     async selectsWithLimitAndOffset() {
         expectQuery(Query.table('users').limit(10, 5).toSQL()).toEqual('SELECT * FROM users LIMIT 5 OFFSET 10')
         expectQuery(Query.table('users').limit(3).toSQL()).toEqual('SELECT * FROM users LIMIT 3')

@@ -426,6 +426,30 @@ class EntityRelationshipsTest {
     }
 
     @test
+    async belongsToManyAddLinksEachItemOnce() {
+        const user = await User.create(this.joe)
+        const admin = await Role.create(this.admin)
+        const developer = await Role.create(this.developer)
+
+        await user.roles.add(admin.id, developer.id, admin.id)
+        await user.roles.add(admin.id)
+
+        expect(await Query.table('role_users').count()).to.equal(2)
+    }
+
+    @test
+    async relationQueriesCannotBeWidenedByOrWhere() {
+        const joe = await User.create(this.joe)
+        const doe = await User.create(this.doe)
+        await joe.articles.save({title: 'Mine', content: 'a'})
+        await doe.articles.save({title: 'Theirs', content: 'b'})
+
+        const articles = await joe.articles.newQuery().where('title', 'none').orWhere('content', 'b').get()
+        expect(articles).to.have.length(0)
+        expect(await new User().articles.get()).to.have.length(0)
+    }
+
+    @test
     async belongsToManyToggle() {
         const user = new User().fill(this.joe)
         const admin = await Role.create(this.admin)

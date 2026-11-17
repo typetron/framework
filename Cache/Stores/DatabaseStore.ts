@@ -82,7 +82,7 @@ export class DatabaseStore extends Cache {
     }
 
     async flush(): Promise<void> {
-        await this.cacheTable.delete()
+        await this.cacheTable.allRows().delete()
     }
 
     private async getDefaultValue<T>(defaultValue?: (() => (Promise<T> | T)) | T) {

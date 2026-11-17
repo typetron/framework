@@ -7,14 +7,27 @@ export function toPostgresSQL(sql: string) {
     let quote: string | undefined
     let result = ''
 
-    for (const char of sql) {
-        if (quote) {
+    for (let index = 0; index < sql.length; index++) {
+        const char = sql[index]
+        if (quote === '`') {
+            // Inside a backtick identifier: a doubled backtick is a literal one, a double quote is doubled for Postgres
+            if (char === '`' && sql[index + 1] === '`') {
+                result += '`'
+                index++
+            } else if (char === '`') {
+                quote = undefined
+                result += '"'
+            } else {
+                result += char === '"' ? '""' : char
+            }
+        } else if (quote) {
             quote = char === quote ? undefined : quote
             result += char
         } else if (char === '\'' || char === '"') {
             quote = char
             result += char
         } else if (char === '`') {
+            quote = '`'
             result += '"'
         } else if (char === '?') {
             result += '$' + ++placeholder
